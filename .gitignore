@@ -1,0 +1,4 @@
+/azcost
+*.duckdb
+*.duckdb.wal
+/data/

@@ -1,0 +1,15 @@
+{
+  "name": "azure-cost-explorer",
+  "productName": "Azure Cost Explorer",
+  "version": "0.1.0",
+  "description": "Find where your Azure spending can be cut: idle resources, oversized ones, and reservation or savings plan opportunities.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "build:engine": "cd .. && go build -o desktop/bin/azcost ./cmd/azcost",
+    "start": "npm run build:engine && electron ."
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
+}
