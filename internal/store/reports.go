@@ -197,10 +197,25 @@ FROM waste_with_cost
 WHERE {filter}
 ORDER BY cost_30d DESC NULLS LAST, finding, name`
 
-const advisorSQL = `SELECT a.impact, a.impacted_type, a.impacted_name, a.problem, a.solution,
+// advisorSQL adds the details that tell apart Advisor's alternatives for the same spend:
+// the term, the lookback period, the benefit scope and what to buy. Advisor spells some
+// of these keys with a capital letter, so both spellings are read.
+const advisorSQL = `WITH x AS (
+    SELECT a.*, json_extract(a.properties, '$.extendedProperties') AS ep FROM advisor_cost a
+)
+SELECT a.impact, a.impacted_type, a.impacted_name, a.problem, a.solution,
        a.annual_savings, a.savings_currency, s.name AS subscription_name, a.resource_group,
+       CASE coalesce(json_extract_string(ep, '$.term'), json_extract_string(ep, '$.Term'))
+            WHEN 'P1Y' THEN '1 year' WHEN 'P3Y' THEN '3 years'
+            ELSE coalesce(json_extract_string(ep, '$.term'), json_extract_string(ep, '$.Term')) END AS term,
+       TRY_CAST(regexp_extract(coalesce(json_extract_string(ep, '$.lookbackPeriod'),
+            json_extract_string(ep, '$.LookbackPeriod')), '(\d+)', 1) AS INTEGER) AS lookback_days,
+       coalesce(json_extract_string(ep, '$.scope'), json_extract_string(ep, '$.Scope')) AS benefit_scope,
+       coalesce(json_extract_string(ep, '$.displaySKU'), json_extract_string(ep, '$.vmSize'),
+            json_extract_string(ep, '$.sku'), json_extract_string(ep, '$.targetSku')) AS sku,
+       coalesce(json_extract_string(ep, '$.region'), json_extract_string(ep, '$.location')) AS region,
        a.last_updated, a.resource_id
-FROM advisor_cost a LEFT JOIN subscriptions s USING (subscription_id)
+FROM x a LEFT JOIN subscriptions s USING (subscription_id)
 WHERE {filter}
 ORDER BY a.annual_savings DESC NULLS LAST, CASE a.impact WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END`
 

@@ -215,3 +215,8 @@ details.table-view table { margin-top: 8px; }
 }
 #tooltip .tt-value { font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; }
 #tooltip .tt-label { color: var(--ink-2); }
+
+/* Report filters */
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.filters input[type=search] { width: 240px; }
+.filters select { max-width: 260px; }

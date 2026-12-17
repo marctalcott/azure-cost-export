@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -351,4 +352,49 @@ func TestResourceTags(t *testing.T) {
 		"b subscription costcenter=cc-1", "b resource_group env=staging", "b resource_group team=payments",
 		"c subscription costcenter=cc-1", "c subscription env=prod", "c resource team=x",
 	})
+}
+
+// The advisor report tells Advisor's alternatives apart, whichever way Azure spells the keys.
+func TestAdvisorReportDetails(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	rec := func(name, ext string) string {
+		return `{"id":"/subscriptions/s1/providers/Microsoft.Advisor/recommendations/` + name + `","name":"` + name +
+			`","subscriptionId":"s1","properties":{"category":"Cost","impactedValue":"` + name + `","extendedProperties":` + ext + `}}`
+	}
+	adv := writeRows(t, s, "a.ndjson",
+		rec("lower", `{"term":"P1Y","lookbackPeriod":"30","scope":"Single","displaySKU":"Standard_D8s_v5","region":"centralus"}`),
+		rec("upper", `{"Term":"P3Y","LookbackPeriod":"Last60Days","Scope":"Shared","vmSize":"Standard_D2s_v5","location":"eastus"}`),
+		rec("other", `{"term":"P5Y","lookbackPeriod":"unknown","targetSku":"Standard_B2s"}`),
+		rec("resize", `{"annualSavingsAmount":"10"}`),
+	)
+	if _, err := s.ReplaceAdvisor(ctx, adv, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	report, err := s.Report(ctx, "advisor", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range report["rows"].Rows {
+		row := map[string]any{}
+		for i, c := range report["rows"].Columns {
+			row[c] = r[i]
+		}
+		got[fmt.Sprint(row["impacted_name"])] = fmt.Sprint(row["term"], "|", row["lookback_days"], "|", row["benefit_scope"], "|", row["sku"], "|", row["region"])
+	}
+	want := map[string]string{
+		"lower":  "1 year|30|Single|Standard_D8s_v5|centralus",
+		"upper":  "3 years|60|Shared|Standard_D2s_v5|eastus",
+		"other":  "P5Y|<nil>|<nil>|Standard_B2s|<nil>",
+		"resize": "<nil>|<nil>|<nil>|<nil>|<nil>",
+	}
+	if len(got) != len(want) {
+		t.Errorf("rows = %v, want %v", got, want)
+	}
+	for name, w := range want {
+		if got[name] != w {
+			t.Errorf("%s = %q, want %q", name, got[name], w)
+		}
+	}
 }
