@@ -88,6 +88,7 @@ func ScopeKey(scope string) string {
 	return tail + "-" + hex.EncodeToString(sum[:4])
 }
 
+// costDir is the folder holding one month's costs for one scope.
 func (s *Store) costDir(scopeKey, metric, period string) string {
 	return filepath.Join(s.dataDir, "costs", "scope="+scopeKey, "metric="+metric, "period="+period)
 }

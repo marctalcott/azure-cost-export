@@ -1,6 +1,9 @@
 // Small DOM, formatting and table helpers. Text from Azure is always set with
 // textContent, never as HTML.
 
+// h creates an HTML element: h('div', { class: 'card' }, 'text') is <div
+// class="card">text</div>. Attributes starting with "on", such as onclick, take a function
+// to run. The whole window is built with this.
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -16,6 +19,8 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+// append adds children to an element, skipping empty ones, so callers can write "x ?
+// h(...) : null".
 function append(el, children) {
   for (const c of children.flat(Infinity)) {
     if (c === undefined || c === null || c === false) continue;
@@ -23,6 +28,7 @@ function append(el, children) {
   }
 }
 
+// clear removes everything inside an element and returns it.
 export function clear(el) {
   el.replaceChildren();
   return el;
@@ -31,10 +37,12 @@ export function clear(el) {
 // ---- formatting ----
 
 let currency = 'USD';
+// setCurrency sets the currency money() shows from now on.
 export function setCurrency(c) {
   if (c) currency = c;
 }
 
+// money formats an amount, such as $1,234. compact shortens big ones to $12.3K.
 export function money(v, { compact = false } = {}) {
   if (v === null || v === undefined || Number.isNaN(v)) return '—';
   const abs = Math.abs(v);
@@ -48,16 +56,19 @@ export function money(v, { compact = false } = {}) {
   }
 }
 
+// num formats a number with separators, such as 1,234.
 export function num(v, digits = 0) {
   if (v === null || v === undefined) return '—';
   return new Intl.NumberFormat(undefined, { maximumFractionDigits: digits }).format(v);
 }
 
+// pct formats a percentage. 42 becomes 42%.
 export function pct(v, digits = 0) {
   if (v === null || v === undefined) return '—';
   return `${num(v, digits)}%`;
 }
 
+// date formats a day, such as Nov 5, 2026.
 export function date(v) {
   if (!v) return '—';
   const d = new Date(v.length === 10 ? `${v}T00:00:00` : v);
@@ -65,6 +76,7 @@ export function date(v) {
   return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+// dateTime formats a day and time, such as Nov 5, 3:04 PM.
 export function dateTime(v) {
   if (!v) return '—';
   const d = new Date(v);
@@ -72,6 +84,7 @@ export function dateTime(v) {
   return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
+// monthLabel turns "2026-11" into Nov, or November 2026 when long.
 export function monthLabel(period, { long = false } = {}) {
   const [y, m] = period.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, long ? { month: 'long', year: 'numeric' } : { month: 'short' });
@@ -98,6 +111,7 @@ const typeNames = {
   'microsoft.containerregistry/registries': 'Container registry',
 };
 
+// typeName turns an Azure resource type into plain words, or its last part if unknown.
 export function typeName(t) {
   if (!t) return '';
   return typeNames[t.toLowerCase()] || t.split('/').pop();
@@ -111,7 +125,9 @@ export function rows(table) {
   return table.rows.map((r) => Object.fromEntries(table.columns.map((c, i) => [c, r[i]])));
 }
 
+// toCSV turns a report table into CSV text.
 export function toCSV(table) {
+  // esc puts quotes around a value that holds a comma, quote or line break.
   const esc = (v) => {
     if (v === null || v === undefined) return '';
     const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
@@ -125,6 +141,7 @@ export function dataTable(columns, data, { sortKey, desc = true, empty = 'Nothin
   const wrap = h('div', { class: 'table-wrap' });
   let key = sortKey;
   let descending = desc;
+  // draw sorts the rows and builds the table again, each time a heading is clicked.
   const draw = () => {
     const col = columns.find((c) => c.key === key);
     const sorted = [...data];
@@ -162,6 +179,7 @@ export function dataTable(columns, data, { sortKey, desc = true, empty = 'Nothin
   return wrap;
 }
 
+// fmtCell formats a table cell that has no format of its own.
 function fmtCell(v) {
   if (v === null || v === undefined || v === '') return '—';
   if (typeof v === 'number') return num(v, 2);

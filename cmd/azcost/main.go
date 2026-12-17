@@ -48,6 +48,9 @@ SDKs do: az login, a managed identity, or AZURE_CLIENT_ID / AZURE_TENANT_ID /
 AZURE_CLIENT_SECRET for a service principal.
 `
 
+// main is where the program starts. It reads the command name (such as "costs"), runs the
+// matching function, and exits with code 1 if that fails or 2 if it was typed wrong. ctx
+// is cancelled on Ctrl+C, which tells the running work to stop.
 func main() {
 	if len(os.Args) < 2 || os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help" {
 		fmt.Fprint(os.Stderr, usage)
@@ -95,12 +98,17 @@ type common struct {
 	log      *slog.Logger
 }
 
+// register adds the flags every command but serve has: -db, -data and -v. The (c *common) before the
+// name makes this a method: a function that belongs to a common value, called as
+// cm.register(...).
 func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.db, "db", envOr("AZCOST_DB", "azcost.duckdb"), "DuckDB file (env AZCOST_DB)")
 	fs.StringVar(&c.data, "data", envOr("AZCOST_DATA", "data"), "folder for downloaded files (env AZCOST_DATA)")
 	fs.BoolVar(&c.verbose, "v", false, "log every request")
 }
 
+// open sets up logging, then opens the database. The caller must close it, which is why
+// the commands below say "defer st.Close()": defer runs a call when the function ends.
 func (c *common) open(ctx context.Context) (*store.Store, error) {
 	level := slog.LevelInfo
 	if c.verbose {
@@ -110,6 +118,8 @@ func (c *common) open(ctx context.Context) (*store.Store, error) {
 	return store.Open(ctx, c.db, c.data)
 }
 
+// collector signs in to Azure and returns the object that downloads data into the
+// database.
 func (c *common) collector(st *store.Store) (*collect.Collector, error) {
 	cred, err := azidentity.NewDefaultAzureCredential(nil)
 	if err != nil {
@@ -118,6 +128,7 @@ func (c *common) collector(st *store.Store) (*collect.Collector, error) {
 	return &collect.Collector{Azure: azure.NewClient(cred, c.log), Store: st, Log: c.log}, nil
 }
 
+// envOr returns an environment variable's value, or def when it is not set.
 func envOr(name, def string) string {
 	if v := os.Getenv(name); v != "" {
 		return v
@@ -125,6 +136,7 @@ func envOr(name, def string) string {
 	return def
 }
 
+// splitList splits "a, b,c" into a list, dropping spaces and empty items.
 func splitList(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {
@@ -141,6 +153,7 @@ type costFlags struct {
 	scope, from, to, metric string
 }
 
+// register adds the flags for choosing which costs to download.
 func (f *costFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.scope, "scope", os.Getenv("AZCOST_SCOPE"),
 		"billing scope, such as /providers/Microsoft.Billing/billingAccounts/1234567 (env AZCOST_SCOPE)")
@@ -149,6 +162,8 @@ func (f *costFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.metric, "metric", "ActualCost", "ActualCost, AmortizedCost, or both separated by a comma")
 }
 
+// run checks the cost flags, works out which months to read (last month and this month
+// unless told otherwise), and downloads them.
 func (f *costFlags) run(ctx context.Context, c *collect.Collector) error {
 	if f.scope == "" {
 		return errors.New("-scope is required: a billing account, billing profile, management group or subscription")
@@ -180,11 +195,13 @@ func (f *costFlags) run(ctx context.Context, c *collect.Collector) error {
 
 type graphFlags struct{ subs, mgs string }
 
+// register adds the flags for choosing which subscriptions to inventory.
 func (f *graphFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.subs, "subscriptions", "", "subscription ids, comma separated (default: every one you can read)")
 	fs.StringVar(&f.mgs, "management-groups", "", "management group ids, comma separated")
 }
 
+// scope turns the flags' text into the lists the Azure client needs.
 func (f *graphFlags) scope() azure.GraphScope {
 	return azure.GraphScope{Subscriptions: splitList(f.subs), ManagementGroups: splitList(f.mgs)}
 }
@@ -195,6 +212,7 @@ type metricFlags struct {
 	specs         string
 }
 
+// register adds the flags for choosing which usage metrics to read.
 func (f *metricFlags) register(fs *flag.FlagSet) {
 	fs.IntVar(&f.days, "days", 30, "days of metrics to read, up to 93")
 	fs.StringVar(&f.interval, "interval", "P1D", "P1D for daily values, PT1H for hourly")
@@ -202,6 +220,7 @@ func (f *metricFlags) register(fs *flag.FlagSet) {
 	fs.StringVar(&f.specs, "metric-specs", "", "JSON file listing the metrics to read, replacing the defaults")
 }
 
+// options checks the metric flags and turns them into settings for a metrics run.
 func (f *metricFlags) options() (collect.MetricsOptions, error) {
 	if f.days < 1 || f.days > 93 {
 		return collect.MetricsOptions{}, fmt.Errorf("-days %d: Azure keeps 93 days of metrics", f.days)
@@ -218,6 +237,9 @@ func (f *metricFlags) options() (collect.MetricsOptions, error) {
 
 // ---- commands ----
 
+// runAll is "azcost all": inventory, then costs, then metrics. It stops at the first step
+// that fails. Go has no exceptions: a function returns an error as its last value, and "if
+// err != nil" checks for it.
 func runAll(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("all", flag.ContinueOnError)
 	var (
@@ -270,6 +292,7 @@ func runAll(ctx context.Context, args []string) error {
 	return nil
 }
 
+// runCosts is "azcost costs": download costs only.
 func runCosts(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("costs", flag.ContinueOnError)
 	var cm common
@@ -291,6 +314,8 @@ func runCosts(ctx context.Context, args []string) error {
 	return cf.run(ctx, c)
 }
 
+// runInventory is "azcost inventory": list resources, subscriptions and Advisor
+// recommendations only.
 func runInventory(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("inventory", flag.ContinueOnError)
 	var cm common
@@ -312,6 +337,8 @@ func runInventory(ctx context.Context, args []string) error {
 	return c.Inventory(ctx, gf.scope())
 }
 
+// runMetrics is "azcost metrics": read usage metrics only, for resources already
+// inventoried.
 func runMetrics(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("metrics", flag.ContinueOnError)
 	var cm common
@@ -337,6 +364,8 @@ func runMetrics(ctx context.Context, args []string) error {
 	return c.Metrics(ctx, opts)
 }
 
+// runImportCosts is "azcost import-costs": load cost files already on this computer. It
+// does not contact Azure.
 func runImportCosts(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("import-costs", flag.ContinueOnError)
 	var cm common
@@ -373,6 +402,8 @@ func runImportCosts(ctx context.Context, args []string) error {
 	return st.LogLoad(ctx, "import-costs", began, fmt.Sprintf("metric=%s period=%s files=%d rows=%d", metric, period, fs.NArg(), rows))
 }
 
+// runRebuild is "azcost rebuild": build the costs table again from the files kept on disk.
+// It does not contact Azure.
 func runRebuild(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("rebuild", flag.ContinueOnError)
 	var cm common
@@ -393,6 +424,8 @@ func runRebuild(ctx context.Context, args []string) error {
 	return nil
 }
 
+// runSQL is "azcost sql": run a query on the local database and print the result as a
+// table or CSV. The query can change the local database, but never Azure.
 func runSQL(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sql", flag.ContinueOnError)
 	var cm common
@@ -474,11 +507,14 @@ func runSQL(ctx context.Context, args []string) error {
 
 type tabRow struct{ w *tabwriter.Writer }
 
+// Write prints one row with tabs between its values, which tabwriter lines up in columns.
 func (t tabRow) Write(rec []string) error {
 	_, err := fmt.Fprintln(t.w, strings.Join(rec, "\t"))
 	return err
 }
 
+// format turns a database value into text. short rounds numbers and cuts long text, to fit
+// a table on screen.
 func format(v any, short bool) string {
 	switch x := v.(type) {
 	case nil:
@@ -511,6 +547,8 @@ func format(v any, short bool) string {
 	return fmt.Sprint(v)
 }
 
+// runServe is "azcost serve": run the local server the desktop app talks to. It prints its
+// port and secret token for the app to read, then runs until it is told to stop.
 func runServe(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	var (

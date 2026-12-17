@@ -96,6 +96,8 @@ func (s *Store) Report(ctx context.Context, name string, subs []string) (map[str
 	return f(s, ctx, subs)
 }
 
+// single makes a report from one query, returning its result as a table named "rows". It
+// returns a function, to go in the Reports list above.
 func single(q string) func(*Store, context.Context, []string) (map[string]Table, error) {
 	return func(s *Store, ctx context.Context, subs []string) (map[string]Table, error) {
 		t, err := s.query(ctx, q, subs)
@@ -106,6 +108,7 @@ func single(q string) func(*Store, context.Context, []string) (map[string]Table,
 	}
 }
 
+// many runs several named queries and returns one table for each.
 func (s *Store) many(ctx context.Context, subs []string, queries map[string]string) (map[string]Table, error) {
 	out := map[string]Table{}
 	for name, q := range queries {
@@ -128,6 +131,8 @@ const commitmentMonthly = `SELECT coalesce(sum(best), 0) / 12 FROM (
     SELECT subscription_id, max(annual_savings) AS best FROM commitment_recommendations
     WHERE {filter} GROUP BY subscription_id)`
 
+// overviewReport gathers the Overview page: totals, spend by month, service and
+// subscription, the biggest changes, and savings found.
 func (s *Store) overviewReport(ctx context.Context, subs []string) (map[string]Table, error) {
 	return s.many(ctx, subs, map[string]string{
 		"kpis": `WITH ` + actual + `
@@ -226,6 +231,8 @@ const eligible = `('Virtual Machines', 'SQL Database', 'SQL Managed Instance', '
     'Azure Database for MySQL', 'Azure Synapse Analytics', 'Azure Data Explorer', 'Azure Dedicated Host',
     'Container Instances', 'Azure Container Apps', 'Functions', 'Azure Databricks')`
 
+// commitmentsReport gathers the Reservations and savings plans page: what Advisor
+// suggests, how much usage is already covered, and what runs all the time at full price.
 func (s *Store) commitmentsReport(ctx context.Context, subs []string) (map[string]Table, error) {
 	return s.many(ctx, subs, map[string]string{
 		"recommendations": `SELECT kind, term, sku, reserved_resource_type, region, quantity, hourly_commitment,

@@ -129,6 +129,8 @@ func (c *Client) Download(ctx context.Context, link, path string) error {
 	return err
 }
 
+// downloadOnce makes one attempt at saving link to path. It sends no token, because the
+// link itself carries the permission to read the file.
 func (c *Client) downloadOnce(ctx context.Context, link, path string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {

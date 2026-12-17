@@ -11,6 +11,7 @@ import (
 	"time"
 )
 
+// open makes an empty database that is deleted when the test ends.
 func open(t *testing.T) *Store {
 	t.Helper()
 	dir := t.TempDir()
@@ -22,6 +23,7 @@ func open(t *testing.T) *Store {
 	return s
 }
 
+// writeFile creates a temporary file with the given content and returns its path.
 func writeFile(t *testing.T, name, content string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name)
@@ -46,6 +48,7 @@ const focusCSV = `BilledCost,EffectiveCost,BillingCurrency,ChargeCategory,Charge
 3.60,3.60,USD,Usage,2026-11-04T00:00:00Z,24,/subscriptions/cccc-3333/resourceGroups/rg-3/providers/Microsoft.Web/serverFarms/plan1,cccc-3333,Shared,rg-3,Azure App Service,{}
 `
 
+// Checks that Azure's three cost file formats end up in the same columns.
 func TestCostsFromDifferentFormats(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
@@ -110,6 +113,7 @@ func TestCostsFromDifferentFormats(t *testing.T) {
 	}
 }
 
+// Checks that loading a month again replaces it, so costs are not counted twice.
 func TestImportReplacesPeriod(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
@@ -130,6 +134,7 @@ func TestImportReplacesPeriod(t *testing.T) {
 	}
 }
 
+// Checks that a month must look like YYYY-MM, as it becomes part of a folder name.
 func TestImportRejectsBadPeriod(t *testing.T) {
 	s := open(t)
 	if _, err := s.ImportCostFiles(context.Background(), "test", "ActualCost", "../x", []string{"a.csv"}); err == nil {
@@ -137,6 +142,7 @@ func TestImportRejectsBadPeriod(t *testing.T) {
 	}
 }
 
+// writeRows writes JSON rows to a file, ready to load into a table.
 func writeRows(t *testing.T, s *Store, name string, rows ...string) *NDJSONWriter {
 	t.Helper()
 	w, err := s.CreateRaw(name)
@@ -157,6 +163,8 @@ func writeRows(t *testing.T, s *Store, name string, rows ...string) *NDJSONWrite
 	return w
 }
 
+// Checks that idle resources are found and matched with their costs, and that only
+// Advisor's cost recommendations are reported.
 func TestInventoryWasteAndCostJoin(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
@@ -257,11 +265,13 @@ func TestInventoryWasteAndCostJoin(t *testing.T) {
 	}
 }
 
+// Checks that loading the same days of metrics again replaces them.
 func TestMetricsReplaceRange(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
 	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 0, 2)
+	// load stores two days of metrics with the given average.
 	load := func(avg float64) {
 		w := writeRows(t, s, "m.ndjson",
 			`{"resourceId":"/subscriptions/A/x/VM1","namespace":"Microsoft.Compute/virtualMachines","metric":"Percentage CPU","unit":"Percent","ts":"2026-11-01T00:00:00Z","average":`+jsonNum(avg)+`,"maximum":90}`,
@@ -282,8 +292,11 @@ func TestMetricsReplaceRange(t *testing.T) {
 	}
 }
 
+// jsonNum writes a number as JSON text.
 func jsonNum(f float64) string { b, _ := json.Marshal(f); return string(b) }
 
+// Checks that resources take tags from their group and subscription, with their own tags
+// winning.
 func TestResourceTags(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
@@ -307,6 +320,7 @@ func TestResourceTags(t *testing.T) {
 	if _, err := s.ReplaceResources(ctx, res, now); err != nil {
 		t.Fatal(err)
 	}
+	// query runs q, which must return four text columns, and joins each row into one line.
 	query := func(q string) []string {
 		t.Helper()
 		rows, err := s.DB().QueryContext(ctx, q)
@@ -324,6 +338,7 @@ func TestResourceTags(t *testing.T) {
 		}
 		return out
 	}
+	// check compares the rows found with those expected.
 	check := func(name string, got, want []string) {
 		t.Helper()
 		if len(got) != len(want) {

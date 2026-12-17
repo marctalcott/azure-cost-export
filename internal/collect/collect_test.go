@@ -22,6 +22,7 @@ import (
 
 type fakeCred struct{}
 
+// GetToken returns a made-up token, so tests need no real sign-in.
 func (fakeCred) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	return azcore.AccessToken{Token: "t", ExpiresOn: time.Now().Add(time.Hour)}, nil
 }
@@ -102,6 +103,8 @@ func fakeAzure(t *testing.T) (*httptest.Server, *atomic.Int32) {
 	return srv, &badMetricCalls
 }
 
+// Runs inventory, costs and metrics against a fake Azure and checks what reaches the
+// database.
 func TestCollectEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	srv, badCalls := fakeAzure(t)
@@ -171,6 +174,7 @@ func TestCollectEndToEnd(t *testing.T) {
 	}
 }
 
+// Checks that a download link gives the right file extension.
 func TestBlobExt(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://x/a/part_1.csv?sig=1":    ".csv",
@@ -185,6 +189,7 @@ func TestBlobExt(t *testing.T) {
 	}
 }
 
+// Checks that a metric's own longest interval is used when it is shorter than the run's.
 func TestIntervalFor(t *testing.T) {
 	aks := MetricSpec{MaxInterval: "PT12H"}
 	for _, tc := range []struct {

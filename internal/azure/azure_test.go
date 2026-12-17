@@ -19,6 +19,7 @@ import (
 
 type fakeCred struct{ calls atomic.Int32 }
 
+// GetToken returns a made-up token and counts the calls, so tests need no real sign-in.
 func (f *fakeCred) GetToken(_ context.Context, o policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	f.calls.Add(1)
 	return azcore.AccessToken{Token: "tok-" + o.Scopes[0], ExpiresOn: time.Now().Add(time.Hour)}, nil
@@ -35,6 +36,8 @@ func testClient(t *testing.T, srv *httptest.Server) (*Client, *[]time.Duration) 
 	return c, &waits
 }
 
+// Checks that a query reads every page, and waits as long as Azure asks when told to slow
+// down. Go runs every function named Test... when you type "go test ./...".
 func TestGraphPagesAndRetriesThrottling(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +88,7 @@ func TestGraphPagesAndRetriesThrottling(t *testing.T) {
 	}
 }
 
+// Checks that a long list of subscriptions is sent 1000 at a time.
 func TestGraphSplitsSubscriptions(t *testing.T) {
 	var sizes []int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +111,7 @@ func TestGraphSplitsSubscriptions(t *testing.T) {
 	}
 }
 
+// Checks that a cost report is requested, waited for, and its file links returned.
 func TestCostDetailsPollsUntilComplete(t *testing.T) {
 	var polls atomic.Int32
 	mux := http.NewServeMux()
@@ -149,6 +154,7 @@ func TestCostDetailsPollsUntilComplete(t *testing.T) {
 	}
 }
 
+// Checks that a month without costs is not an error, but a failed report is.
 func TestCostDetailsNoDataAndFailure(t *testing.T) {
 	for _, tc := range []struct {
 		status  string
@@ -173,6 +179,7 @@ func TestCostDetailsNoDataAndFailure(t *testing.T) {
 	}
 }
 
+// Checks that "permission denied" (403) is not retried.
 func TestDoGivesUpOnClientErrors(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -187,6 +194,7 @@ func TestDoGivesUpOnClientErrors(t *testing.T) {
 	}
 }
 
+// Checks that a server failure (503) is retried, but not forever.
 func TestDoStopsAfterMaxAttempts(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +210,7 @@ func TestDoStopsAfterMaxAttempts(t *testing.T) {
 	}
 }
 
+// Checks the metrics request, and that times with no value are left out.
 func TestMetricsBatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/eastus/subscriptions/sub1/metrics:getBatch" {
@@ -239,6 +248,7 @@ func TestMetricsBatch(t *testing.T) {
 	}
 }
 
+// Checks the ways Azure writes how long to wait.
 func TestParseWait(t *testing.T) {
 	for in, want := range map[string]time.Duration{
 		"30": 30 * time.Second, "1.5": 1500 * time.Millisecond, "00:01:05": 65 * time.Second,
@@ -255,10 +265,13 @@ func TestParseWait(t *testing.T) {
 // tokenCred hands out a token holding the given claims.
 type tokenCred string
 
+// GetToken returns the claims packed the way a real token holds them.
 func (c tokenCred) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	return azcore.AccessToken{Token: "h." + base64.RawURLEncoding.EncodeToString([]byte(c)) + ".s", ExpiresOn: time.Now().Add(time.Hour)}, nil
 }
 
+// Checks the name shown for a person, for an app, and for an app that may not read its own
+// name.
 func TestWhoamiName(t *testing.T) {
 	for _, tc := range []struct {
 		name, claims string

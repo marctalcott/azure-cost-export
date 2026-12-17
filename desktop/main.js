@@ -15,6 +15,8 @@ let win = null;
 let enginePromise = null;
 let engineProc = null;
 
+// engineBinary finds the azcost program: AZCOST_BIN if set, the copy inside the installed
+// app, or desktop/bin when run with npm start.
 function engineBinary() {
   if (process.env.AZCOST_BIN) return process.env.AZCOST_BIN;
   const name = process.platform === 'win32' ? 'azcost.exe' : 'azcost';
@@ -55,11 +57,17 @@ function startEngine() {
   });
 }
 
+// engine returns the running engine's port and token, starting it the first time. If it
+// has stopped, the next call starts it again.
 function engine() {
   if (!enginePromise) enginePromise = startEngine();
   return enginePromise;
 }
 
+// Electron has two sides: this main process, which can use files and programs, and the
+// window (renderer), which is a web page and cannot. The window sends messages, and each
+// ipcMain.handle answers one kind. 'api' passes a request on to the engine and returns its
+// answer.
 ipcMain.handle('api', async (_event, req) => {
   const { method = 'GET', path: p, body } = req || {};
   if (typeof p !== 'string' || !p.startsWith('/api/')) {
@@ -85,10 +93,12 @@ ipcMain.handle('api', async (_event, req) => {
   }
 });
 
+// 'open-portal' opens a link in the normal browser, only if it is an Azure portal page.
 ipcMain.handle('open-portal', (_event, url) => {
   if (typeof url === 'string' && url.startsWith('https://portal.azure.com/')) shell.openExternal(url);
 });
 
+// 'save-csv' asks where to save, then writes the file. It returns false if cancelled.
 ipcMain.handle('save-csv', async (_event, { name, csv }) => {
   const r = await dialog.showSaveDialog(win, { defaultPath: name, filters: [{ name: 'CSV', extensions: ['csv'] }] });
   if (r.canceled || !r.filePath) return false;
@@ -96,6 +106,8 @@ ipcMain.handle('save-csv', async (_event, { name, csv }) => {
   return true;
 });
 
+// createWindow opens the app's window. Its page is kept apart from Node.js and the
+// computer's files, and cannot leave the app's own page or open other windows.
 function createWindow() {
   const screenshots = process.env.AZCOST_SCREENSHOTS;
   win = new BrowserWindow({
@@ -124,6 +136,7 @@ function createWindow() {
 // the screen: AZCOST_SCREENSHOTS=dir, AZCOST_SCREENSHOT_VIEWS=overview,rightsizing,...
 function captureScreens(dir) {
   const views = (process.env.AZCOST_SCREENSHOT_VIEWS || 'overview,rightsizing,idle,commitments,advisor').split(',');
+  // wait pauses for ms milliseconds.
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   win.webContents.once('did-finish-load', async () => {
     fs.mkdirSync(dir, { recursive: true });
@@ -139,6 +152,7 @@ function captureScreens(dir) {
   });
 }
 
+// Runs once Electron has started. 'activate' is a click on the Mac Dock icon.
 app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => {
@@ -146,6 +160,7 @@ app.whenReady().then(() => {
   });
 });
 
+// Closing the window quits the app, which also stops any load in progress.
 app.on('window-all-closed', () => app.quit());
 
 // Closing the engine's input tells it to stop; it finishes its current write first.

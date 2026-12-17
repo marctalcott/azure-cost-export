@@ -106,6 +106,7 @@ func (s *Server) Resume(ctx context.Context) {
 	}
 }
 
+// Close closes the database.
 func (s *Server) Close() error { return s.store.Close() }
 
 // Token is the secret every request must send in the X-Token header.
@@ -114,8 +115,11 @@ func (s *Server) Token() string { return s.token }
 // Store is the database, for tests.
 func (s *Server) Store() *store.Store { return s.store }
 
+// configPath is where the app's settings are saved.
 func (s *Server) configPath() string { return filepath.Join(s.workdir, "settings.json") }
 
+// saveConfig writes the settings to disk. It writes a temporary file and renames it, so a
+// crash cannot leave a half-written one. The file holds no passwords or tokens.
 func (s *Server) saveConfig() error {
 	b, err := json.MarshalIndent(s.cfg, "", "  ")
 	if err != nil {
@@ -128,6 +132,8 @@ func (s *Server) saveConfig() error {
 	return os.Rename(tmp, s.configPath())
 }
 
+// defaultCredential prepares a sign-in with the Azure CLI's account ("cli") or a browser
+// ("browser"). Nothing is asked until the first token is needed.
 func defaultCredential(method string) (azcore.TokenCredential, error) {
 	switch method {
 	case "cli":
@@ -187,6 +193,8 @@ func (s *Server) Handler() http.Handler {
 	return s.authorize(mux)
 }
 
+// authorize wraps every request and refuses any without the right secret token, so other
+// programs on this computer cannot use the server.
 func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Token")), []byte(s.token)) != 1 {
@@ -221,11 +229,13 @@ func (s *Server) Serve(ctx context.Context, port int, ready func(addr *net.TCPAd
 
 // ---- helpers ----
 
+// writeJSON sends v to the app as JSON.
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
 }
 
+// writeError sends the app an error message with an HTTP status code.
 func writeError(w http.ResponseWriter, status int, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -246,6 +256,7 @@ func friendly(err error) string {
 	return shorten(msg, 600)
 }
 
+// shorten cuts s to n bytes, adding "…" if anything was dropped.
 func shorten(s string, n int) string {
 	if len(s) > n {
 		return s[:n] + "…"
@@ -253,6 +264,7 @@ func shorten(s string, n int) string {
 	return s
 }
 
+// readJSON reads a request's JSON body (up to 1 MB) into v. An empty body is fine.
 func readJSON(r *http.Request, v any) error {
 	b, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
@@ -285,6 +297,9 @@ type stateResponse struct {
 	Sync     *syncStatus    `json:"sync,omitempty"`
 }
 
+// handleState answers GET /api/state: the settings, who is signed in, whether any data is
+// loaded, and how a load is going. Each handle... function below answers one address;
+// Handler lists which.
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	var n int64
 	s.store.DB().QueryRowContext(r.Context(), "SELECT (SELECT count(*) FROM costs) + (SELECT count(*) FROM resources)").Scan(&n)
@@ -298,6 +313,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, resp)
 }
 
+// handleSignIn signs in to Azure, waiting up to five minutes, and remembers the method.
 func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Method string `json:"method"`
@@ -324,6 +340,8 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, acct)
 }
 
+// handleSignOut forgets the account. Data already loaded stays on this computer, and the
+// Azure CLI stays signed in.
 func (s *Server) handleSignOut(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.cred, s.client, s.account, s.method = nil, nil, nil, ""
@@ -337,6 +355,7 @@ func (s *Server) handleSignOut(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// handleTenants lists the directories (tenants) the account belongs to.
 func (s *Server) handleTenants(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	cred := s.cred
@@ -354,6 +373,8 @@ func (s *Server) handleTenants(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, tenants)
 }
 
+// handleTenant switches to the chosen directory. Choosing a different one clears the saved
+// subscriptions and billing account, which belong to the old one.
 func (s *Server) handleTenant(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TenantID string `json:"tenantId"`
@@ -396,6 +417,7 @@ func (s *Server) handleTenant(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, acct)
 }
 
+// handleSubscriptions lists the subscriptions the account can read.
 func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 	c, err := s.azureClient()
 	if err != nil {
@@ -413,6 +435,7 @@ func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, subs)
 }
 
+// handleBillingAccounts lists the billing accounts the account can read, often none.
 func (s *Server) handleBillingAccounts(w http.ResponseWriter, r *http.Request) {
 	c, err := s.azureClient()
 	if err != nil {
@@ -430,6 +453,7 @@ func (s *Server) handleBillingAccounts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, accts)
 }
 
+// handleConfig checks and saves the choices made during setup. It does not load any data.
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Subscriptions []SubRef `json:"subscriptions"`
@@ -484,6 +508,8 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.cfg)
 }
 
+// handleReport runs a report, such as "overview", on the local database. It does not
+// contact Azure.
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name          string   `json:"name"`

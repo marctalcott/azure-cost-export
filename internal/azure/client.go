@@ -50,6 +50,8 @@ type Client struct {
 	tokens map[string]azcore.AccessToken
 }
 
+// NewClient makes a client that signs its requests with cred. Functions named New... are
+// how Go code usually creates an object; there are no constructors.
 func NewClient(cred azcore.TokenCredential, log *slog.Logger) *Client {
 	return &Client{
 		cred:            cred,
@@ -73,6 +75,8 @@ type HTTPError struct {
 	Body        string
 }
 
+// Error is the message shown for the failure, with a long response cut short. Having this
+// method is what lets HTTPError be used as a Go error.
 func (e *HTTPError) Error() string {
 	body := e.Body
 	if len(body) > 500 {
@@ -87,6 +91,9 @@ func IsStatus(err error, status int) bool {
 	return errors.As(err, &he) && he.Status == status
 }
 
+// token returns an access token for an Azure service, reusing the last one until it is
+// within five minutes of expiring. The lock (c.mu) lets only one goroutine do this at a
+// time.
 func (c *Client) token(ctx context.Context, scope string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -138,6 +145,7 @@ func (c *Client) do(ctx context.Context, method, url, scope string, body any) (*
 	}
 }
 
+// once sends a single request, with no retries, and reads the whole response.
 func (c *Client) once(ctx context.Context, method, url, scope string, payload []byte) (*http.Response, []byte, error) {
 	var rd io.Reader = http.NoBody
 	if payload != nil {
@@ -219,6 +227,7 @@ func parseWait(v string) (time.Duration, bool) {
 	return 0, false
 }
 
+// sleepCtx waits for d, or returns early with an error if ctx is cancelled first.
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()
