@@ -23,6 +23,7 @@ import (
 // fakeCred hands out a token shaped like Entra ID's, so Whoami can read it.
 type fakeCred struct{}
 
+// GetToken returns a made-up token for the requested directory.
 func (fakeCred) GetToken(_ context.Context, o policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	tid := o.TenantID
 	if tid == "" {
@@ -38,10 +39,14 @@ const (
 	diskID = "/subscriptions/s1/resourceGroups/RG/providers/Microsoft.Compute/disks/olddisk"
 )
 
+// fakeAzure starts a local server that answers like Azure, with one VM and one unused
+// disk.
 func fakeAzure(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	var srv *httptest.Server
+	// day is midnight n days ago.
 	day := func(n int) time.Time { return time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -n) }
+	// list makes a handler that answers with v, wrapped the way Azure wraps lists.
 	list := func(v any) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(map[string]any{"value": v}) }
 	}
@@ -123,6 +128,8 @@ type apiClient struct {
 	token string
 }
 
+// call sends a request the way the app does, decodes the answer into out, and returns the
+// status code.
 func (a apiClient) call(method, path string, body any, out any) int {
 	a.t.Helper()
 	var rd io.Reader
@@ -142,6 +149,8 @@ func (a apiClient) call(method, path string, body any, out any) int {
 	return rec.Code
 }
 
+// Goes through the whole app against a fake Azure: sign in, choose a directory and
+// subscriptions, load, read every report, and restart.
 func TestDesktopFlow(t *testing.T) {
 	az := fakeAzure(t)
 	defer az.Close()
@@ -210,6 +219,7 @@ func TestDesktopFlow(t *testing.T) {
 		t.Fatalf("sync ended: %+v", st)
 	}
 
+	// report runs a named report and returns its tables.
 	report := func(name string) map[string]struct {
 		Columns []string
 		Rows    [][]any
@@ -223,6 +233,7 @@ func TestDesktopFlow(t *testing.T) {
 		}
 		return out
 	}
+	// col finds a column's position by name.
 	col := func(cols []string, name string) int {
 		for i, c := range cols {
 			if c == name {

@@ -37,6 +37,7 @@ type syncJob struct {
 	cancel context.CancelFunc
 }
 
+// snapshot returns a copy of the progress so far, safe to read while the load continues.
 func (j *syncJob) snapshot() syncStatus {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -46,6 +47,8 @@ func (j *syncJob) snapshot() syncStatus {
 	return st
 }
 
+// update changes the progress. f makes the change while the lock is held, so two
+// goroutines cannot do it at once.
 func (j *syncJob) update(f func(*syncStatus)) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -71,6 +74,7 @@ func (j *syncJob) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// cancelSync tells the running load to stop, if there is one.
 func (s *Server) cancelSync() {
 	s.mu.Lock()
 	j := s.sync
@@ -80,6 +84,9 @@ func (s *Server) cancelSync() {
 	}
 }
 
+// handleSyncStart starts loading data and answers straight away. The load runs in the
+// background: "go func()" starts a goroutine, a lightweight thread. Only one load runs at
+// a time.
 func (s *Server) handleSyncStart(w http.ResponseWriter, r *http.Request) {
 	client, err := s.azureClient()
 	if err != nil {
@@ -128,6 +135,7 @@ func (s *Server) handleSyncStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, job.snapshot())
 }
 
+// handleSyncStatus reports progress. The app asks every second and a half during a load.
 func (s *Server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	j := s.sync
@@ -139,6 +147,7 @@ func (s *Server) handleSyncStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, j.snapshot())
 }
 
+// handleSyncCancel is the app's Stop button.
 func (s *Server) handleSyncCancel(w http.ResponseWriter, r *http.Request) {
 	s.cancelSync()
 	writeJSON(w, map[string]bool{"ok": true})
@@ -148,6 +157,10 @@ func (s *Server) handleSyncCancel(w http.ResponseWriter, r *http.Request) {
 // there is no billing account to read them all in one.
 const costScopeWorkers = 4
 
+// runSync is the load itself: inventory, then costs, then metrics. A subscription whose
+// costs cannot be read becomes a warning; if none can be read, the load fails. Costs are
+// read by up to four goroutines, which take scopes from a channel (next), a queue
+// goroutines share.
 func (s *Server) runSync(ctx context.Context, job *syncJob, client *azure.Client, cfg Config) error {
 	log := slog.New(slog.NewTextHandler(multiWriter{job, os.Stderr}, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	// A client of the job's own, so its retries show in the job's log.
@@ -241,6 +254,7 @@ func (s *Server) runSync(ctx context.Context, job *syncJob, client *azure.Client
 	return nil
 }
 
+// credential is the current sign-in, or nil when signed out.
 func (s *Server) credential() azcore.TokenCredential {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -251,6 +265,7 @@ type multiWriter struct {
 	a, b interface{ Write([]byte) (int, error) }
 }
 
+// Write sends the same text to both places: the app's log and the engine's log file.
 func (m multiWriter) Write(p []byte) (int, error) {
 	m.a.Write(p)
 	return m.b.Write(p)

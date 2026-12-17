@@ -2,6 +2,7 @@ package azure
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 
 type fakeCred struct{ calls atomic.Int32 }
 
+// GetToken returns a made-up token and counts the calls, so tests need no real sign-in.
 func (f *fakeCred) GetToken(_ context.Context, o policy.TokenRequestOptions) (azcore.AccessToken, error) {
 	f.calls.Add(1)
 	return azcore.AccessToken{Token: "tok-" + o.Scopes[0], ExpiresOn: time.Now().Add(time.Hour)}, nil
@@ -34,6 +36,8 @@ func testClient(t *testing.T, srv *httptest.Server) (*Client, *[]time.Duration) 
 	return c, &waits
 }
 
+// Checks that a query reads every page, and waits as long as Azure asks when told to slow
+// down. Go runs every function named Test... when you type "go test ./...".
 func TestGraphPagesAndRetriesThrottling(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +88,7 @@ func TestGraphPagesAndRetriesThrottling(t *testing.T) {
 	}
 }
 
+// Checks that a long list of subscriptions is sent 1000 at a time.
 func TestGraphSplitsSubscriptions(t *testing.T) {
 	var sizes []int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +111,7 @@ func TestGraphSplitsSubscriptions(t *testing.T) {
 	}
 }
 
+// Checks that a cost report is requested, waited for, and its file links returned.
 func TestCostDetailsPollsUntilComplete(t *testing.T) {
 	var polls atomic.Int32
 	mux := http.NewServeMux()
@@ -148,6 +154,7 @@ func TestCostDetailsPollsUntilComplete(t *testing.T) {
 	}
 }
 
+// Checks that a month without costs is not an error, but a failed report is.
 func TestCostDetailsNoDataAndFailure(t *testing.T) {
 	for _, tc := range []struct {
 		status  string
@@ -172,6 +179,7 @@ func TestCostDetailsNoDataAndFailure(t *testing.T) {
 	}
 }
 
+// Checks that "permission denied" (403) is not retried.
 func TestDoGivesUpOnClientErrors(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -186,6 +194,7 @@ func TestDoGivesUpOnClientErrors(t *testing.T) {
 	}
 }
 
+// Checks that a server failure (503) is retried, but not forever.
 func TestDoStopsAfterMaxAttempts(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,6 +210,7 @@ func TestDoStopsAfterMaxAttempts(t *testing.T) {
 	}
 }
 
+// Checks the metrics request, and that times with no value are left out.
 func TestMetricsBatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/eastus/subscriptions/sub1/metrics:getBatch" {
@@ -238,6 +248,7 @@ func TestMetricsBatch(t *testing.T) {
 	}
 }
 
+// Checks the ways Azure writes how long to wait.
 func TestParseWait(t *testing.T) {
 	for in, want := range map[string]time.Duration{
 		"30": 30 * time.Second, "1.5": 1500 * time.Millisecond, "00:01:05": 65 * time.Second,
@@ -248,5 +259,50 @@ func TestParseWait(t *testing.T) {
 	}
 	if _, ok := parseWait("soon"); ok {
 		t.Error("parseWait(soon) should fail")
+	}
+}
+
+// tokenCred hands out a token holding the given claims.
+type tokenCred string
+
+// GetToken returns the claims packed the way a real token holds them.
+func (c tokenCred) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	return azcore.AccessToken{Token: "h." + base64.RawURLEncoding.EncodeToString([]byte(c)) + ".s", ExpiresOn: time.Now().Add(time.Hour)}, nil
+}
+
+// Checks the name shown for a person, for an app, and for an app that may not read its own
+// name.
+func TestWhoamiName(t *testing.T) {
+	for _, tc := range []struct {
+		name, claims string
+		status       int
+		want         Account
+		lookups      int
+	}{
+		{"person", `{"name":"Ada","upn":"ada@example.com","appid":"cli","tid":"t"}`, 200, Account{Name: "Ada", Username: "ada@example.com", TenantID: "t"}, 0},
+		{"app", `{"appid":"app-1","tid":"t"}`, 200, Account{Name: "cost-reader", Username: "app-1", TenantID: "t"}, 1},
+		{"app that may not read its name", `{"appid":"app-1","tid":"t"}`, 403, Account{Username: "app-1", TenantID: "t"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookups := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				lookups++
+				if r.Method != http.MethodGet || r.URL.Path != "/v1.0/servicePrincipals(appId='app-1')" {
+					t.Errorf("request = %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				w.Write([]byte(`{"displayName":"cost-reader"}`))
+			}))
+			defer srv.Close()
+			c := NewClient(tokenCred(tc.claims), slog.New(slog.DiscardHandler))
+			c.MSGraphEndpoint = srv.URL
+			got, err := c.Whoami(context.Background())
+			if err != nil || got != tc.want {
+				t.Errorf("Whoami = %+v, %v; want %+v", got, err, tc.want)
+			}
+			if lookups != tc.lookups {
+				t.Errorf("name lookups = %d, want %d", lookups, tc.lookups)
+			}
+		})
 	}
 }

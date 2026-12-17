@@ -71,6 +71,8 @@ func (c *Collector) LoadCosts(ctx context.Context, scope, metric string, first, 
 	return nil
 }
 
+// costMonth loads one month: it asks Azure for the report, downloads its files to a
+// temporary folder, stores them, and deletes the folder.
 func (c *Collector) costMonth(ctx context.Context, scope, metric, period string, start, end time.Time) error {
 	began := time.Now()
 	blobs, err := c.Azure.CostDetails(ctx, scope, metric, start, end)
@@ -312,6 +314,7 @@ func (c *Collector) Metrics(ctx context.Context, o MetricsOptions) error {
 		next     = make(chan metricJob)
 		wg       sync.WaitGroup
 	)
+	// write saves points to the file. The workers share it, so it takes a lock first.
 	write := func(points []azure.MetricPoint) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -362,6 +365,9 @@ func (c *Collector) Metrics(ctx context.Context, o MetricsOptions) error {
 		fmt.Sprintf("days=%d interval=%s resources=%d batches=%d failed=%d rows=%d", o.Days, o.Interval, len(targets), len(jobs), failed, n))
 }
 
+// metricJob reads the metrics for one batch of resources and passes them to write. If
+// Azure rejects the batch, it asks for each metric alone and remembers in bad the ones
+// that do not exist, so they are not asked for again.
 func (c *Collector) metricJob(ctx context.Context, job metricJob, start, end time.Time, interval string,
 	bad *sync.Map, write func([]azure.MetricPoint)) error {
 	var metrics []string
@@ -370,6 +376,7 @@ func (c *Collector) metricJob(ctx context.Context, job metricJob, start, end tim
 			metrics = append(metrics, m)
 		}
 	}
+	// query asks Azure for the given metrics for this batch.
 	query := func(metrics []string) ([]azure.MetricPoint, error) {
 		return c.Azure.MetricsBatch(ctx, azure.MetricsQuery{
 			Subscription: job.sub, Region: job.region, Namespace: job.spec.Namespace,

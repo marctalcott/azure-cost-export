@@ -55,6 +55,7 @@ func Open(ctx context.Context, dbPath, dataDir string) (*Store, error) {
 	return s, nil
 }
 
+// migrate creates any tables that do not exist yet, then the views. Existing data is kept.
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("create tables: %w", err)
@@ -65,6 +66,8 @@ func (s *Store) migrate(ctx context.Context) error {
 	return s.createViews(ctx)
 }
 
+// createViews creates the views: saved queries, such as rightsizing_candidates, that the
+// reports read like tables.
 func (s *Store) createViews(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, viewsSQL); err != nil {
 		return fmt.Errorf("create views: %w", err)
@@ -72,6 +75,7 @@ func (s *Store) createViews(ctx context.Context) error {
 	return nil
 }
 
+// Close closes the database file, so another program can open it.
 func (s *Store) Close() error { return s.db.Close() }
 
 // DB is the database, for queries.

@@ -12,19 +12,43 @@ const state = {
   counts: {}, // findings per report, for the sidebar
 };
 
+// api sends a request to the engine and returns the answer, or throws its error message.
+// An async function runs without freezing the window; await waits for its result.
 async function api(method, path, body) {
   const r = await window.azcost.api(method, path, body);
   if (!r.ok) throw new Error(r.data?.error || `The request failed (${r.status}).`);
   return r.data;
 }
 
+// refreshState asks the engine for the settings and sign-in, and updates the bar at the
+// top.
 async function refreshState() {
   state.server = await api('GET', '/api/state');
+  drawAccountBar();
   return state.server;
+}
+
+// drawAccountBar shows which account Azure is read with, above every page.
+function drawAccountBar() {
+  const { signedIn, account, method } = state.server;
+  const bar = clear(document.getElementById('account-bar'));
+  bar.hidden = false;
+  bar.classList.toggle('signed-out', !signedIn);
+  if (!signedIn || !account) {
+    bar.append(h('strong', {}, 'Not signed in to Azure'));
+    return;
+  }
+  const name = account.name || account.username;
+  bar.append(
+    h('span', { class: 'avatar' }, initials(name)),
+    h('span', {}, 'Signed in as ', h('strong', {}, name)),
+    h('span', { class: 'detail' }, [name !== account.username && account.username, method === 'cli' ? 'Azure CLI' : 'browser sign-in'].filter(Boolean).join(' · ')));
 }
 
 // ---------- start ----------
 
+// boot runs when the window opens and picks the first page: a load in progress, the
+// reports if there is data, or the setup step still needed.
 async function boot() {
   try {
     const s = await refreshState();
@@ -66,6 +90,7 @@ const STEPS = [
 // Choices made during setup, kept until they are saved.
 const draft = { tenants: null, subs: null, selected: null, billing: null, costSource: null, billingScope: '', months: 3, metricDays: 30 };
 
+// showSetup replaces the page with one setup step, such as 'connect' or 'costs'.
 async function showSetup(step) {
   const idx = STEPS.findIndex(([k]) => k === step);
   const stepper = h('ol', { class: 'steps' }, STEPS.map(([, label], i) =>
@@ -78,24 +103,29 @@ async function showSetup(step) {
   await steps[step](panel);
 }
 
+// errorBox is a red box showing an error.
 function errorBox(err) {
   return h('div', { class: 'callout error', role: 'alert' }, err.message || String(err));
 }
 
+// waiting is a spinner with a message.
 function waiting(text) {
   return h('div', { class: 'waiting', role: 'status' }, h('span', { class: 'spinner' }), h('span', {}, text));
 }
 
+// actions is the row of buttons under a step: Back on the left, the rest on the right.
 function actions(back, ...right) {
   return h('div', { class: 'panel-actions' },
     back ? h('button', { class: 'btn', onclick: back }, 'Back') : h('span'),
     h('div', { class: 'right' }, right));
 }
 
+// initials makes up to two letters from a name, for the round badge.
 function initials(name) {
   return (name || '?').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 }
 
+// stepConnect is setup step 1: sign in to Azure, or carry on with the current account.
 async function stepConnect(panel) {
   const s = state.server;
   const body = h('div', { class: 'panel-body' });
@@ -104,6 +134,7 @@ async function stepConnect(panel) {
     h('p', { class: 'lead' }, 'Azure Cost Explorer reads your costs, resources and usage to find savings. It only reads: it never changes anything in Azure.'),
     body);
 
+  // signIn signs in, then goes to the next step or shows what went wrong.
   const signIn = async (method) => {
     clear(body).append(waiting(method === 'browser'
       ? 'Finish signing in in the browser window that just opened. This page continues on its own.'
@@ -117,6 +148,7 @@ async function stepConnect(panel) {
     }
   };
 
+  // draw shows the current account, or the two ways to sign in.
   const draw = (err) => {
     clear(body);
     if (err) body.append(errorBox(err));
@@ -143,6 +175,7 @@ async function stepConnect(panel) {
   draw();
 }
 
+// stepDirectory is setup step 2: choose the directory (tenant) to analyze.
 async function stepDirectory(panel) {
   const s = state.server;
   const body = h('div', { class: 'panel-body' }, waiting('Finding your directories…'));
@@ -157,12 +190,14 @@ async function stepDirectory(panel) {
   }
   let chosen = s.config.tenantId || s.account?.tenantId || tenants[0]?.tenantId;
   const list = h('div', { class: 'choices' });
+  // drawList draws the directories, marking the chosen one.
   const drawList = () => clear(list).append(...tenants.map((t) =>
     h('label', { class: `choice${t.tenantId === chosen ? ' selected' : ''}` },
       h('input', { type: 'radio', name: 'tenant', checked: t.tenantId === chosen, onchange: () => { chosen = t.tenantId; drawList(); } }),
       h('div', {}, h('div', { class: 'title' }, t.displayName), h('div', { class: 'desc' }, t.defaultDomain || t.tenantId)))));
   drawList();
   const status = h('div');
+  // next signs in to the chosen directory and goes on to the subscriptions.
   const next = async () => {
     const t = tenants.find((x) => x.tenantId === chosen);
     clear(status).append(waiting(`Signing in to ${t.displayName}… If your organization requires multi-factor authentication, finish it in your browser.`));
@@ -179,6 +214,8 @@ async function stepDirectory(panel) {
     actions(() => showSetup('connect'), h('button', { class: 'btn primary', onclick: next, disabled: !tenants.length }, 'Continue')));
 }
 
+// stepSubscriptions is setup step 3: choose subscriptions. It starts with the ones saved
+// last time, or all enabled ones.
 async function stepSubscriptions(panel) {
   const s = state.server;
   const body = h('div', { class: 'panel-body' }, waiting('Listing subscriptions…'));
@@ -197,14 +234,17 @@ async function stepSubscriptions(panel) {
   }
   const sel = draft.selected;
   let query = '';
+  // shown is the subscriptions matching the search box.
   const shown = () => subs.filter((x) => !query || x.displayName.toLowerCase().includes(query) || x.subscriptionId.includes(query));
   const count = h('span', { class: 'muted' });
   const nextBtn = h('button', { class: 'btn primary', onclick: () => showSetup('costs') }, 'Continue');
   const table = h('div', { class: 'scroll' });
+  // update shows how many are selected, and allows Continue when any are.
   const update = () => {
     count.textContent = `${num(sel.size)} of ${num(subs.length)} selected`;
     nextBtn.disabled = sel.size === 0;
   };
+  // drawTable draws the list of subscriptions with their checkboxes.
   const drawTable = () => {
     const list = shown();
     clear(table).append(h('table', { class: 'data' },
@@ -227,6 +267,7 @@ async function stepSubscriptions(panel) {
     actions(() => showSetup('directory'), nextBtn));
 }
 
+// stepCosts is setup step 4: choose where costs come from and how far back to read.
 async function stepCosts(panel) {
   const s = state.server;
   const body = h('div', { class: 'panel-body' }, waiting('Checking billing access…'));
@@ -247,6 +288,7 @@ async function stepCosts(panel) {
   }
   const choices = h('div', { class: 'choices' });
   const agreement = { MicrosoftCustomerAgreement: 'Microsoft Customer Agreement', EnterpriseAgreement: 'Enterprise Agreement', MicrosoftOnlineServicesProgram: 'Pay-as-you-go' };
+  // drawChoices draws the billing accounts and the "each subscription" choice.
   const drawChoices = () => clear(choices).append(
     ...accounts.map((a) => {
       const on = draft.costSource === 'billing' && draft.billingScope === a.id;
@@ -260,9 +302,11 @@ async function stepCosts(panel) {
       h('div', {}, h('div', { class: 'title' }, `Each selected subscription (${num(draft.selected?.size ?? s.config.subscriptions?.length ?? 0)})`),
         h('div', { class: 'desc' }, 'Needs Cost Management Reader on each one. Takes about half a minute per subscription per month, four at a time.'))));
   drawChoices();
+  // select makes a dropdown of numbers and calls onchange with the one picked.
   const select = (value, options, onchange) => h('select', { onchange: (e) => onchange(Number(e.target.value)) },
     options.map(([v, label]) => h('option', { value: String(v), selected: v === value }, label)));
   const status = h('div');
+  // start saves the choices and begins loading.
   const start = async () => {
     clear(status).append(waiting('Saving your choices…'));
     const subs = (draft.subs || []).filter((x) => draft.selected.has(x.subscriptionId)).map((x) => ({ id: x.subscriptionId, name: x.displayName }));
@@ -292,6 +336,7 @@ async function stepCosts(panel) {
     actions(() => showSetup('subscriptions'), h('button', { class: 'btn primary', onclick: start }, 'Load data')));
 }
 
+// stepLoad is setup step 5: show progress until the load finishes, fails or is stopped.
 async function stepLoad(panel) {
   const body = h('div', { class: 'panel-body' });
   panel.append(h('h1', {}, 'Loading your data'),
@@ -302,6 +347,7 @@ async function stepLoad(panel) {
     ['metrics', 'Usage metrics'],
   ];
   let timer;
+  // poll asks the engine for progress and draws it, again every 1.5 seconds while loading.
   const poll = async () => {
     let st;
     try {
@@ -362,6 +408,7 @@ const VIEWS = {
   advisor: { title: 'Advisor', sub: 'Every cost recommendation Azure Advisor has for the chosen subscriptions.' },
 };
 
+// showDashboard draws the sidebar and one report. view is a key of VIEWS.
 async function showDashboard(view) {
   state.view = view;
   const s = state.server;
@@ -370,6 +417,7 @@ async function showDashboard(view) {
   const nav = Object.entries(VIEWS).map(([k, v]) => h('button', {
     class: `nav-item${k === view ? ' active' : ''}`, onclick: () => showDashboard(k), 'aria-current': k === view ? 'page' : undefined,
   }, h('span', {}, v.title), state.counts[k] !== undefined ? h('span', { class: 'count' }, num(state.counts[k])) : null));
+  // refresh loads everything from Azure again with the same choices.
   const refresh = async () => {
     if (!s.signedIn) {
       showSetup('connect');
@@ -437,6 +485,8 @@ async function updateCounts() {
   }
 }
 
+// card is a titled box on a report. With table, it gets an Export CSV button. span is its
+// width, out of 12.
 function card(title, note, content, { span = 12, table } = {}) {
   const exportBtn = table ? h('button', {
     class: 'btn small',
@@ -447,6 +497,7 @@ function card(title, note, content, { span = 12, table } = {}) {
     content);
 }
 
+// portalLink is the "Open" link to a resource in the Azure portal.
 function portalLink(resourceId) {
   if (!resourceId) return null;
   const tenant = state.server.config.tenantId;
@@ -454,17 +505,22 @@ function portalLink(resourceId) {
   return h('button', { class: 'link small nowrap', onclick: () => window.azcost.openPortal(url), title: 'Open in the Azure portal' }, 'Open ↗');
 }
 
+// resourceCell is a table cell with a resource's name, type, group and portal link.
 function resourceCell(r) {
   return h('div', { class: 'resource-cell' }, h('div', { class: 'primary' }, r.name || r.resource_id?.split('/').pop() || '—'),
     h('div', { class: 'secondary' }, [typeName(r.type), r.resource_group].filter(Boolean).join(' · ')),
     portalLink(r.resource_id));
 }
 
+// empty is the message shown when a report has nothing in it.
 function empty(title, text) {
   return h('div', { class: 'empty' }, h('strong', {}, title), text);
 }
 
+// RENDER has one function per report. Each takes the report's data and returns the page.
 const RENDER = {
+  // overview shows savings found, spend by month, service and subscription, and the
+  // biggest changes.
   overview(data) {
     const k = rows(data.kpis)[0] || {};
     setCurrency(k.currency);
@@ -480,6 +536,7 @@ const RENDER = {
       const d = (k.cost_30d - k.prev_30d) / k.prev_30d;
       delta = h('div', { class: `delta ${d > 0 ? 'bad' : 'good'}` }, `${d > 0 ? '▲' : '▼'} ${pct(Math.abs(d) * 100, 1)} vs the previous 30 days`);
     }
+    // tile is a small box with one number.
     const tile = (label, value, extra) => h('section', { class: 'card span-3' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), extra);
 
     const grid = h('div', { class: 'grid' },
@@ -517,6 +574,7 @@ const RENDER = {
     return grid;
   },
 
+  // rightsizing lists resources that could be smaller, with the usage that shows it.
   rightsizing(data) {
     const r = rows(data.rows);
     const total = r.reduce((a, x) => a + (x.est_monthly_savings || 0), 0);
@@ -539,6 +597,7 @@ const RENDER = {
       { table: data.rows }));
   },
 
+  // idle lists resources that are probably unused.
   idle(data) {
     const r = rows(data.rows);
     const total = r.reduce((a, x) => a + (x.cost_30d || 0), 0);
@@ -556,6 +615,7 @@ const RENDER = {
       { table: data.rows }));
   },
 
+  // commitments shows what reservations and savings plans cover, and could.
   commitments(data) {
     const recs = rows(data.recommendations);
     const cov = rows(data.coverage);
@@ -565,6 +625,7 @@ const RENDER = {
     const eligible = cov.reduce((a, r) => a + (r.total || 0), 0);
     const steady = always.reduce((a, r) => a + (r.cost_30d || 0), 0);
     const best = rows(data.summary)[0]?.best_monthly_savings || 0;
+    // tile is a small box with one number.
     const tile = (label, value, note) => h('section', { class: 'card span-4' }, h('div', { class: 'tile-label' }, label), h('div', { class: 'tile-value' }, value), note ? h('div', { class: 'delta muted' }, note) : null);
     return h('div', { class: 'grid' },
       tile('Eligible usage already covered', eligible ? pct((100 * covered) / eligible) : '—', 'By reservations or savings plans, last 30 days'),
@@ -610,7 +671,9 @@ const RENDER = {
   // only the alternatives drop out.
   advisor(data) {
     const all = rows(data.rows);
+    // periodLabel writes a lookback period, such as 30 days.
     const periodLabel = (d) => (d ? `${d} days` : '—');
+    // distinct lists a column's different values, sorted, for a filter's choices.
     const distinct = (key) => [...new Set(all.map((x) => x[key]).filter((v) => v !== null && v !== undefined && v !== ''))]
       .sort((a, b) => (typeof a === 'number' ? a - b : String(a).localeCompare(String(b))));
     const periods = distinct('lookback_days');
@@ -618,12 +681,15 @@ const RENDER = {
     // Start on one period and one term, so the total doesn't add those alternatives up.
     const f = { q: '', impact: '', term: terms.includes('1 year') ? '1 year' : '', lookback: periods.includes(30) ? '30' : '', scope: '', problem: '' };
 
+    // select makes one filter dropdown, which redraws the table when changed.
     const select = (key, label, values, fmt = (v) => v) => h('select', {
       'aria-label': label,
       onchange: (e) => { f[key] = e.target.value; draw(); },
     }, h('option', { value: '' }, `${label}: all`), values.map((v) => h('option', { value: String(v), selected: String(v) === f[key] }, `${label}: ${fmt(v)}`)));
 
+    // matches tells whether a recommendation passes every filter.
     const matches = (x) => {
+      // has is true when a filter is off, the value is missing, or the two are equal.
       const has = (key, v) => !f[key] || v === null || v === undefined || v === '' || String(v) === f[key];
       if (!has('impact', x.impact) || !has('term', x.term) || !has('lookback', x.lookback_days) || !has('scope', x.benefit_scope)) return false;
       if (f.problem && x.problem !== f.problem) return false;
@@ -668,6 +734,7 @@ const RENDER = {
     let sortKey = 'annual_savings';
     let sortDesc = true;
     const empty = all.length ? 'Nothing matches these filters.' : 'Advisor has no cost recommendations for these subscriptions.';
+    // draw applies the filters, then updates the table, the totals and the export.
     const draw = () => {
       const keep = all.map(matches);
       const r = all.filter((_, i) => keep[i]);

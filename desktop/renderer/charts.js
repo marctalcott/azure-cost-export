@@ -4,8 +4,10 @@
 import { h, clear } from './ui.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
+// tip is the one tooltip element the charts share.
 const tip = () => document.getElementById('tooltip');
 
+// s creates an SVG (drawing) element, the way h() creates an HTML one.
 function s(tag, attrs = {}, ...children) {
   const el = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== null) el.setAttribute(k, String(v));
@@ -33,10 +35,12 @@ function showTip(e, value, label) {
   t.style.top = `${Math.max(8, y - t.offsetHeight - 10)}px`;
 }
 
+// hideTip hides the tooltip.
 function hideTip() {
   tip().hidden = true;
 }
 
+// tooltipOn shows a tooltip while the mouse or keyboard focus is on an element.
 function tooltipOn(el, value, label) {
   el.addEventListener('pointermove', (e) => showTip(e, value, label));
   el.addEventListener('pointerleave', hideTip);
@@ -44,6 +48,7 @@ function tooltipOn(el, value, label) {
   el.addEventListener('blur', hideTip);
 }
 
+// tableView is the "Show as a table" section under a chart.
 function tableView(items, format, labelHead, valueHead) {
   return h('details', { class: 'table-view' },
     h('summary', {}, 'Show as a table'),
@@ -91,6 +96,7 @@ function niceTicks(max) {
 // marked partial (a month still in progress) is drawn as an outline.
 export function columns(items, { format, tickFormat, height = 220, labelHead = 'Month', valueHead = 'Cost' }) {
   const box = h('div', {});
+  // draw draws the chart to fit the space it has.
   const draw = () => {
     const width = Math.max(320, box.clientWidth || 640);
     const left = 56;
@@ -101,6 +107,7 @@ export function columns(items, { format, tickFormat, height = 220, labelHead = '
     const plotH = height - top - bottom;
     const ticks = niceTicks(Math.max(0, ...items.map((i) => i.value || 0)));
     const yMax = ticks[ticks.length - 1] || 1;
+    // y turns a value into a height on the chart. SVG counts down from the top.
     const y = (v) => top + plotH - (v / yMax) * plotH;
     const slot = plotW / Math.max(items.length, 1);
     const barW = Math.min(24, slot * 0.6);
@@ -130,6 +137,7 @@ export function columns(items, { format, tickFormat, height = 220, labelHead = '
     clear(box).append(svg);
   };
   let drawnWidth = -1;
+  // redraw draws again only when the width has changed.
   const redraw = () => {
     if (box.clientWidth !== drawnWidth) {
       drawnWidth = box.clientWidth;

@@ -52,6 +52,7 @@ func (w *NDJSONWriter) Write(v any) error {
 	return w.WriteRaw(b)
 }
 
+// Close writes out anything still in memory and closes the file.
 func (w *NDJSONWriter) Close() error {
 	if err := w.w.Flush(); err != nil {
 		w.f.Close()
