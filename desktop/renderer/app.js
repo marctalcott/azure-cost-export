@@ -604,23 +604,90 @@ const RENDER = {
         { table: data.always_on }));
   },
 
+  // advisor shows every Advisor cost recommendation, with the term, lookback period,
+  // scope and SKU that tell Advisor's alternatives apart, and filters for each. Filtering
+  // on a detail keeps the recommendations that don't have it (a resize has no term), so
+  // only the alternatives drop out.
   advisor(data) {
-    const r = rows(data.rows);
-    const total = r.reduce((a, x) => a + (x.annual_savings || 0), 0);
-    return h('div', { class: 'grid' }, card(`${num(r.length)} recommendation${r.length === 1 ? '' : 's'}`,
-      total ? `Advisor's estimates total ${money(total)} a year, but some are alternatives to each other and some repeat the other reports` : null,
-      dataTable([
-        { key: 'impact', label: 'Impact', sort: (x) => ({ High: 3, Medium: 2, Low: 1 })[x.impact] || 0, render: (x) => h('span', { class: `badge ${x.impact === 'High' ? 'impact-high' : ''}` }, x.impact || '—') },
-        { key: 'impacted_name', label: 'Applies to', render: (x) => /subscriptions\/subscriptions$/i.test(x.impacted_type || '')
-          ? h('div', {}, h('div', { class: 'primary' }, x.subscription_name || x.impacted_name), h('div', { class: 'secondary' }, 'Whole subscription'))
-          : h('div', {}, h('div', { class: 'primary' }, x.impacted_name || '—'), h('div', { class: 'secondary' }, typeName(x.impacted_type) || x.impacted_type || '')) },
-        { key: 'problem', label: 'Recommendation', render: (x) => h('div', {}, x.problem || '—', x.solution && x.solution !== x.problem ? h('div', { class: 'secondary' }, x.solution) : null) },
-        { key: 'annual_savings', label: 'Savings / year', num: true, render: (x) => (x.annual_savings ? money(x.annual_savings) : '—') },
-        { key: 'subscription_name', label: 'Subscription' },
-        { key: 'last_updated', label: 'Updated', render: (x) => date(x.last_updated) },
-        { key: 'resource_id', label: '', render: (x) => portalLink(x.resource_id) },
-      ], r, { sortKey: 'annual_savings', empty: 'Advisor has no cost recommendations for these subscriptions.' }),
-      { table: data.rows }));
+    const all = rows(data.rows);
+    const periodLabel = (d) => (d ? `${d} days` : '—');
+    const distinct = (key) => [...new Set(all.map((x) => x[key]).filter((v) => v !== null && v !== undefined && v !== ''))]
+      .sort((a, b) => (typeof a === 'number' ? a - b : String(a).localeCompare(String(b))));
+    const periods = distinct('lookback_days');
+    const terms = distinct('term');
+    // Start on one period and one term, so the total doesn't add those alternatives up.
+    const f = { q: '', impact: '', term: terms.includes('1 year') ? '1 year' : '', lookback: periods.includes(30) ? '30' : '', scope: '', problem: '' };
+
+    const select = (key, label, values, fmt = (v) => v) => h('select', {
+      'aria-label': label,
+      onchange: (e) => { f[key] = e.target.value; draw(); },
+    }, h('option', { value: '' }, `${label}: all`), values.map((v) => h('option', { value: String(v), selected: String(v) === f[key] }, `${label}: ${fmt(v)}`)));
+
+    const matches = (x) => {
+      const has = (key, v) => !f[key] || v === null || v === undefined || v === '' || String(v) === f[key];
+      if (!has('impact', x.impact) || !has('term', x.term) || !has('lookback', x.lookback_days) || !has('scope', x.benefit_scope)) return false;
+      if (f.problem && x.problem !== f.problem) return false;
+      if (f.q) {
+        const text = [x.impacted_name, x.subscription_name, x.problem, x.solution, x.sku, x.region, x.resource_group].join(' ').toLowerCase();
+        if (!text.includes(f.q.toLowerCase())) return false;
+      }
+      return true;
+    };
+
+    const bar = h('div', { class: 'filters' },
+      h('input', { type: 'search', placeholder: 'Search name, SKU, region…', 'aria-label': 'Search', oninput: (e) => { f.q = e.target.value; draw(); } }),
+      select('lookback', 'Period', periods, periodLabel),
+      select('term', 'Term', terms),
+      select('scope', 'Scope', distinct('benefit_scope')),
+      select('impact', 'Impact', ['High', 'Medium', 'Low'].filter((v) => all.some((x) => x.impact === v))),
+      select('problem', 'Recommendation', distinct('problem')),
+      h('button', { class: 'btn small', onclick: () => { Object.assign(f, { q: '', impact: '', term: '', lookback: '', scope: '', problem: '' }); bar.querySelectorAll('select').forEach((el) => { el.value = ''; }); bar.querySelector('input').value = ''; draw(); } }, 'Clear filters'));
+
+    // The export follows the filters.
+    const exported = { columns: data.rows.columns, rows: data.rows.rows };
+    const holder = h('div', {});
+    // The title here names the exported file; draw() then puts the count in the heading.
+    const section = card('Advisor recommendations', ' ', h('div', {}, bar, holder), { table: exported });
+
+    const columns = [
+      { key: 'impact', label: 'Impact', sort: (x) => ({ High: 3, Medium: 2, Low: 1 })[x.impact] || 0, render: (x) => h('span', { class: `badge ${x.impact === 'High' ? 'impact-high' : ''}` }, x.impact || '—') },
+      { key: 'impacted_name', label: 'Applies to', render: (x) => /subscriptions\/subscriptions$/i.test(x.impacted_type || '')
+        ? h('div', { class: 'resource-cell' }, h('div', { class: 'primary' }, x.subscription_name || x.impacted_name), h('div', { class: 'secondary' }, 'Whole subscription'))
+        : h('div', { class: 'resource-cell' }, h('div', { class: 'primary' }, x.impacted_name || '—'), h('div', { class: 'secondary' }, typeName(x.impacted_type) || x.impacted_type || '')) },
+      { key: 'problem', label: 'Recommendation', render: (x) => h('div', {}, x.problem || '—', x.solution && x.solution !== x.problem ? h('div', { class: 'secondary' }, x.solution) : null) },
+      { key: 'annual_savings', label: 'Savings / year', num: true, render: (x) => (x.annual_savings ? money(x.annual_savings) : '—') },
+      { key: 'sku', label: 'What to buy', render: (x) => (x.sku || x.region ? h('div', { class: 'resource-cell' }, h('div', { class: 'primary' }, x.sku || '—'), h('div', { class: 'secondary' }, x.region || '')) : '—') },
+      { key: 'term', label: 'Term', render: (x) => x.term || '—' },
+      { key: 'lookback_days', label: 'Period', num: true, render: (x) => periodLabel(x.lookback_days) },
+      { key: 'benefit_scope', label: 'Scope', render: (x) => x.benefit_scope || '—' },
+      { key: 'subscription_name', label: 'Subscription' },
+      { key: 'last_updated', label: 'Updated', render: (x) => date(x.last_updated) },
+      { key: 'resource_id', label: '', render: (x) => portalLink(x.resource_id) },
+    ];
+
+    let sortKey = 'annual_savings';
+    let sortDesc = true;
+    const empty = all.length ? 'Nothing matches these filters.' : 'Advisor has no cost recommendations for these subscriptions.';
+    const draw = () => {
+      const keep = all.map(matches);
+      const r = all.filter((_, i) => keep[i]);
+      exported.rows = data.rows.rows.filter((_, i) => keep[i]);
+      const total = r.reduce((a, x) => a + (x.annual_savings || 0), 0);
+      section.querySelector('h2').textContent = `${num(r.length)} recommendation${r.length === 1 ? '' : 's'}${r.length !== all.length ? ` of ${num(all.length)}` : ''}`;
+      section.querySelector('.note').textContent = total
+        ? `Estimates total ${money(total)} a year. Choose one period and one term to avoid counting the same spend twice. Reservations and savings plans can still overlap, so treat this as an upper estimate.`
+        : r.length ? 'These recommendations have no savings estimate.' : empty;
+      const table = dataTable(columns, r, { sortKey, desc: sortDesc, empty });
+      // Remember the sort the user chose across redraws.
+      table.addEventListener('click', () => {
+        const ths = [...table.querySelectorAll('th')];
+        const i = ths.findIndex((th) => th.getAttribute('aria-sort') !== 'none');
+        if (i >= 0) { sortKey = columns[i].key; sortDesc = ths[i].getAttribute('aria-sort') === 'descending'; }
+      });
+      clear(holder).append(table);
+    };
+    draw();
+    return h('div', { class: 'grid' }, section);
   },
 };
 
