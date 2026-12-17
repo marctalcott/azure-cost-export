@@ -1,6 +1,6 @@
 // Package azure calls the three Azure APIs the tool reads from: Cost Management (cost
 // details reports), Resource Graph (inventory and Advisor) and Azure Monitor (metrics).
-// It only ever reads.
+// It also asks Microsoft Graph for the name of an app that is signed in. It only ever reads.
 package azure
 
 import (
@@ -25,6 +25,7 @@ import (
 const (
 	ARMScope     = "https://management.azure.com/.default"
 	MetricsScope = "https://metrics.monitor.azure.com/.default"
+	MSGraphScope = "https://graph.microsoft.com/.default"
 )
 
 // Client sends authenticated requests and retries throttled ones.
@@ -33,8 +34,9 @@ type Client struct {
 	http *http.Client
 	log  *slog.Logger
 
-	// ARMEndpoint and MetricsEndpoint are replaced in tests.
+	// ARMEndpoint, MSGraphEndpoint and MetricsEndpoint are replaced in tests.
 	ARMEndpoint     string
+	MSGraphEndpoint string
 	MetricsEndpoint func(region string) string
 	// MaxAttempts is how many times a throttled or failed request is sent.
 	MaxAttempts int
@@ -50,10 +52,11 @@ type Client struct {
 
 func NewClient(cred azcore.TokenCredential, log *slog.Logger) *Client {
 	return &Client{
-		cred:        cred,
-		http:        &http.Client{},
-		log:         log,
-		ARMEndpoint: "https://management.azure.com",
+		cred:            cred,
+		http:            &http.Client{},
+		log:             log,
+		ARMEndpoint:     "https://management.azure.com",
+		MSGraphEndpoint: "https://graph.microsoft.com",
 		MetricsEndpoint: func(region string) string {
 			return "https://" + region + ".metrics.monitor.azure.com"
 		},

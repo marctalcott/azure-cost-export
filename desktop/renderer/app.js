@@ -20,7 +20,25 @@ async function api(method, path, body) {
 
 async function refreshState() {
   state.server = await api('GET', '/api/state');
+  drawAccountBar();
   return state.server;
+}
+
+// drawAccountBar shows which account Azure is read with, above every page.
+function drawAccountBar() {
+  const { signedIn, account, method } = state.server;
+  const bar = clear(document.getElementById('account-bar'));
+  bar.hidden = false;
+  bar.classList.toggle('signed-out', !signedIn);
+  if (!signedIn || !account) {
+    bar.append(h('strong', {}, 'Not signed in to Azure'));
+    return;
+  }
+  const name = account.name || account.username;
+  bar.append(
+    h('span', { class: 'avatar' }, initials(name)),
+    h('span', {}, 'Signed in as ', h('strong', {}, name)),
+    h('span', { class: 'detail' }, [name !== account.username && account.username, method === 'cli' ? 'Azure CLI' : 'browser sign-in'].filter(Boolean).join(' · ')));
 }
 
 // ---------- start ----------

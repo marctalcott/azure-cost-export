@@ -2,6 +2,7 @@ package azure
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -248,5 +249,47 @@ func TestParseWait(t *testing.T) {
 	}
 	if _, ok := parseWait("soon"); ok {
 		t.Error("parseWait(soon) should fail")
+	}
+}
+
+// tokenCred hands out a token holding the given claims.
+type tokenCred string
+
+func (c tokenCred) GetToken(context.Context, policy.TokenRequestOptions) (azcore.AccessToken, error) {
+	return azcore.AccessToken{Token: "h." + base64.RawURLEncoding.EncodeToString([]byte(c)) + ".s", ExpiresOn: time.Now().Add(time.Hour)}, nil
+}
+
+func TestWhoamiName(t *testing.T) {
+	for _, tc := range []struct {
+		name, claims string
+		status       int
+		want         Account
+		lookups      int
+	}{
+		{"person", `{"name":"Ada","upn":"ada@example.com","appid":"cli","tid":"t"}`, 200, Account{Name: "Ada", Username: "ada@example.com", TenantID: "t"}, 0},
+		{"app", `{"appid":"app-1","tid":"t"}`, 200, Account{Name: "cost-reader", Username: "app-1", TenantID: "t"}, 1},
+		{"app that may not read its name", `{"appid":"app-1","tid":"t"}`, 403, Account{Username: "app-1", TenantID: "t"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookups := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				lookups++
+				if r.Method != http.MethodGet || r.URL.Path != "/v1.0/servicePrincipals(appId='app-1')" {
+					t.Errorf("request = %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				w.Write([]byte(`{"displayName":"cost-reader"}`))
+			}))
+			defer srv.Close()
+			c := NewClient(tokenCred(tc.claims), slog.New(slog.DiscardHandler))
+			c.MSGraphEndpoint = srv.URL
+			got, err := c.Whoami(context.Background())
+			if err != nil || got != tc.want {
+				t.Errorf("Whoami = %+v, %v; want %+v", got, err, tc.want)
+			}
+			if lookups != tc.lookups {
+				t.Errorf("name lookups = %d, want %d", lookups, tc.lookups)
+			}
+		})
 	}
 }

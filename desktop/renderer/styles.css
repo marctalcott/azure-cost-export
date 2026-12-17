@@ -80,8 +80,20 @@ input[type=search], select {
 }
 input[type=search] { width: 320px; }
 
+/* The signed-in account, above every page */
+:root { --bar: 44px; }
+.account-bar {
+  position: sticky; top: 0; z-index: 5; height: var(--bar); padding: 0 20px;
+  display: flex; align-items: center; justify-content: center; gap: 10px; white-space: nowrap;
+  background: var(--primary); color: var(--primary-ink); font-size: 15px;
+}
+.account-bar[hidden] { display: none; }
+.account-bar .avatar { width: 26px; height: 26px; font-size: 12px; flex: none; background: var(--primary-ink); color: var(--primary); }
+.account-bar .detail { font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.account-bar.signed-out { background: var(--warning); color: #191919; }
+
 /* ---------- Setup ---------- */
-.setup { min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 40px 24px 64px; }
+.setup { min-height: calc(100vh - var(--bar)); display: flex; flex-direction: column; align-items: center; padding: 40px 24px 64px; }
 .setup-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; font-weight: 600; font-size: 15px; }
 .brand-mark { width: 24px; height: 24px; border-radius: 6px; background: var(--series); display: inline-block; }
 .steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 24px; }
@@ -133,8 +145,8 @@ details.log summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
 details.log pre { max-height: 260px; overflow: auto; font-size: 11px; background: var(--surface-2); padding: 10px; border-radius: 8px; white-space: pre-wrap; word-break: break-all; }
 
 /* ---------- Dashboard ---------- */
-.shell { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
-.sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 20px 12px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 0; height: 100vh; }
+.shell { display: grid; grid-template-columns: 232px 1fr; min-height: calc(100vh - var(--bar)); }
+.sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: 20px 12px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: var(--bar); height: calc(100vh - var(--bar)); }
 .sidebar .setup-brand { margin: 0 8px 20px; }
 .nav-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; border-radius: 8px; padding: 8px 10px; cursor: pointer; }
 .nav-item:hover { background: var(--surface-2); }

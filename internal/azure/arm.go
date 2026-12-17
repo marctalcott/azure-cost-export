@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Tenant is a directory the signed-in account belongs to.
@@ -155,6 +157,29 @@ func (c *Client) Whoami(ctx context.Context) (Account, error) {
 	}
 	if a.Username == "" {
 		a.Username = claims.AppID // a service principal or managed identity
+		if a.Name == "" && claims.AppID != "" {
+			a.Name = c.appName(ctx, claims.AppID)
+		}
 	}
 	return a, nil
+}
+
+// appName is the display name of a service principal or managed identity, whose tokens
+// hold only its id. It is empty when the directory does not let the app read it.
+func (c *Client) appName(ctx context.Context, appID string) string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	u := c.MSGraphEndpoint + "/v1.0/servicePrincipals(appId='" + url.PathEscape(appID) + "')?$select=displayName"
+	_, data, err := c.do(ctx, http.MethodGet, u, MSGraphScope, nil)
+	var sp struct {
+		DisplayName string `json:"displayName"`
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &sp)
+	}
+	if err != nil {
+		c.log.Info("could not read the app's name", "app", appID, "err", err)
+		return ""
+	}
+	return sp.DisplayName
 }
